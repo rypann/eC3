@@ -1,0 +1,1367 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>ëC3 — Fahrten &amp; Ladungen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Fahrten und Ladungen des Citroën ëC3, zusammengeführt aus Tronity, myenergi und Sonnen.">
+<meta name="theme-color" content="#E7E2D6">
+<meta name="color-scheme" content="light">
+
+<!-- Vollbild ohne Safari-Leisten, sobald die Seite auf dem Home-Bildschirm liegt -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ëC3">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%231E2432'/%3E%3Ccircle cx='32' cy='38' r='13' fill='none' stroke='%238A5D09' stroke-width='3'/%3E%3Cpath d='M10 38a22 22 0 0 1 44 0' fill='none' stroke='%23D9A441' stroke-width='3'/%3E%3C/svg%3E">
+
+<style>
+  html, body { margin: 0; padding: 0; background: #E7E2D6; }
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #root { min-height: 100vh; }
+  .boot { font: 14px/1.5 -apple-system, system-ui, sans-serif; color: #5F5A49; padding: 40px 20px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="root"><div class="boot">wird geladen …</div></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin></script>
+
+<script>
+/* Die App spricht mit window.storage. Innerhalb von Claude stellt die Umgebung
+   das bereit; hier steht localStorage dahinter. Gleiche Signatur, damit der
+   Anwendungscode unverändert bleibt. */
+(function () {
+  var P = "ec3.";
+  window.storage = {
+    get: function (key) {
+      var v = localStorage.getItem(P + key);
+      return Promise.resolve(v === null ? null : { key: key, value: v, shared: false });
+    },
+    set: function (key, value) {
+      try { localStorage.setItem(P + key, value); }
+      catch (e) { return Promise.reject(new Error("Speicher voll")); }
+      return Promise.resolve({ key: key, value: value, shared: false });
+    },
+    delete: function (key) {
+      localStorage.removeItem(P + key);
+      return Promise.resolve({ key: key, deleted: true, shared: false });
+    },
+    list: function (prefix) {
+      var out = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k.indexOf(P) === 0) { var n = k.slice(P.length); if (!prefix || n.indexOf(prefix) === 0) out.push(n); }
+      }
+      return Promise.resolve({ keys: out, prefix: prefix, shared: false });
+    }
+  };
+  /* Bittet Safari, die Daten als dauerhaft zu behandeln. */
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+})();
+</script>
+
+<script>
+/* Die Hooks stammen aus dem globalen React des CDN-Skripts. */
+var useState = React.useState, useEffect = React.useEffect,
+    useMemo = React.useMemo, useRef = React.useRef;
+
+"use strict";
+/* ---------- Tokens: Almanach ----------
+   pergament  warmes mineralisches Papier
+   tinte      tiefes Indigoschwarz
+   messing    die Sonne, als Ockergold statt Warnfarbe
+   moos       Fahrt und Strecke
+   schiefer   Netzstrom                                  */
+const C = {
+    ink: "#1E2432", ink2: "#565F73", ink3: "#5F5A49",
+    paper: "#E7E2D6", card: "#EFEBE1",
+    sonne: "#8A5D09", netz: "#6B6E63", fahrt: "#2F5D50",
+    line: "#C9C2B2", rule: "#1E2432", warn: "#8A3324",
+};
+const FONTS = `
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap');
+* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+.dsp { font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; letter-spacing: -.01em; }
+.bdy { font-family: 'IBM Plex Sans', system-ui, sans-serif; }
+.mno { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+.fig { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1; }
+button:focus-visible, input:focus-visible { outline: 2px solid ${'#8A5D09'}; outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .rise { animation: rise .45s cubic-bezier(.2,.7,.3,1) both; }
+  @keyframes rise { from { opacity:0; transform: translateY(5px) } to { opacity:1; transform:none } }
+}
+`;
+/* Kapitälchen-Zeile mit Haarlinie bis zum Satzrand — Almanach-Zwischentitel */
+const RuleLabel = ({ children, tone }) => (React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 9, marginBottom: 12 } },
+    React.createElement("span", { className: "mno", style: { fontSize: 9.5, letterSpacing: ".18em", textTransform: "uppercase",
+            color: tone || C.ink3, whiteSpace: "nowrap" } }, children),
+    React.createElement("span", { style: { flex: 1, height: 1, background: C.line } })));
+/* Einheitlicher Balken: flache Enden, Haarlinien-Spur */
+const Bar = ({ segments, height = 7 }) => (React.createElement("div", { style: { display: "flex", height, background: "#D9D2C2", borderRadius: 1, overflow: "hidden" } }, segments.map(([w, col], i) => (React.createElement("div", { key: i, style: { width: `${Math.max(0, Math.min(100, w))}%`, background: col } })))));
+/* ---------- Geo ---------- */
+const RAD = 250; // m, Radius für "derselbe Ort"
+function distM(a, b, c, d) {
+    if (![a, b, c, d].every(Number.isFinite))
+        return Infinity;
+    const R = 6371000, r = (x) => (x * Math.PI) / 180;
+    const dp = r(c - a), dl = r(d - b);
+    const h = Math.sin(dp / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dl / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/* ---------- Parsers ---------- */
+function parseICS(text) {
+    const un = text.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "");
+    const blocks = un.split("BEGIN:VEVENT").slice(1);
+    const out = [];
+    for (const b of blocks) {
+        const get = (k) => {
+            const m = b.match(new RegExp("^" + k + "[^:\\r\\n]*:(.*)$", "m"));
+            return m ? m[1].trim() : "";
+        };
+        const toDate = (s) => {
+            const m = s.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/);
+            return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+        };
+        const st = toDate(get("DTSTART")), en = toDate(get("DTEND"));
+        if (!st)
+            continue;
+        const unesc = (s) => s.replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\n/g, " ").trim();
+        const summary = unesc(get("SUMMARY")), desc = unesc(get("DESCRIPTION")), loc = unesc(get("LOCATION"));
+        const kmM = summary.match(/([\d.,]+)\s*km/);
+        const odoM = desc.match(/Kilometerstand:\s*([\d.]+)/i);
+        // GEO im Tronity-Export ist der Startpunkt der Fahrt, nicht das Ziel
+        const geo = get("GEO").split(";").map(Number);
+        let route = summary.includes("|") ? summary.split("|").slice(1).join("|").trim() : "";
+        let from = route;
+        if (loc && route.endsWith(loc))
+            from = route.slice(0, -loc.length).replace(/\s*-\s*$/, "").trim();
+        out.push({
+            id: get("UID") || st.toISOString(),
+            s: st.toISOString(), e: (en || st).toISOString(),
+            km: kmM ? parseFloat(kmM[1].replace(",", ".")) : 0,
+            odo: odoM ? parseInt(odoM[1].replace(/\D/g, ""), 10) : null,
+            from: from || "—", to: loc || "—",
+            lat: Number.isFinite(geo[0]) ? geo[0] : null,
+            lon: Number.isFinite(geo[1]) ? geo[1] : null,
+        });
+    }
+    return out;
+}
+function splitCSVLine(line) {
+    const out = [];
+    let cur = "", q = false;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+            if (q && line[i + 1] === '"') {
+                cur += '"';
+                i++;
+            }
+            else
+                q = !q;
+        }
+        else if (ch === "," && !q) {
+            out.push(cur);
+            cur = "";
+        }
+        else
+            cur += ch;
+    }
+    out.push(cur);
+    return out.map((s) => s.trim());
+}
+function parseMyenergi(text) {
+    const lines = text.trim().split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2)
+        return [];
+    const head = splitCSVLine(lines[0]);
+    const ix = (n) => head.findIndex((h) => h.toLowerCase().startsWith(n.toLowerCase()));
+    const I = {
+        ser: ix("Zappi Serial"), pd: ix("Plugged Date"), pt: ix("Plugged Time"),
+        ud: ix("Unplugged Date"), ut: ix("Unplugged Time"),
+        cd: ix("Charge Start Date"), ct: ix("Charge Start Time"),
+        sd: ix("Charge Stop Date"), stt: ix("Charge Stop Time"),
+        kwh: ix("Charge Delivered"), grn: ix("Green Energy"), dur: ix("Charge Duration"),
+    };
+    const mk = (d, t) => {
+        if (!d)
+            return null;
+        const p = d.split("/");
+        if (p.length !== 3)
+            return null;
+        const [hh, mm] = (t || "00:00").split(":");
+        const dt = new Date(+p[2], +p[0] - 1, +p[1], +hh || 0, +mm || 0);
+        return isNaN(dt) ? null : dt;
+    };
+    const out = [];
+    for (let i = 1; i < lines.length; i++) {
+        const r = splitCSVLine(lines[i]);
+        if (r.length < 3)
+            continue;
+        const plugS = mk(r[I.pd], r[I.pt]);
+        if (!plugS)
+            continue;
+        const plugE = mk(r[I.ud], r[I.ut]);
+        const chgS = mk(r[I.cd], r[I.ct]) || plugS;
+        const chgE = mk(r[I.sd], r[I.stt]) || plugE || chgS;
+        const [dh, dm] = (r[I.dur] || "00:00").split(":").map(Number);
+        out.push({
+            id: `${r[I.ser] || "z"}|${r[I.pd]}|${r[I.pt]}`,
+            s: chgS.toISOString(), e: chgE.toISOString(),
+            ps: plugS.toISOString(), pe: (plugE || chgE).toISOString(),
+            kwh: parseFloat(r[I.kwh]) || 0, grn: parseFloat(r[I.grn]) || 0,
+            durMin: (dh || 0) * 60 + (dm || 0),
+        });
+    }
+    return out;
+}
+function parseSonnen(text) {
+    const lines = text.trim().split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2)
+        return [];
+    const head = splitCSVLine(lines[0]).map((h) => h.trim().toLowerCase());
+    const ix = (n) => head.indexOf(n);
+    const I = { t: ix("timestamp"), p: ix("produced_energy"), c: ix("consumed_energy"),
+        bc: ix("battery_charged_energy"), bd: ix("battery_discharged_energy"),
+        f: ix("grid_feedin_energy"), g: ix("grid_purchase_energy"), n: ix("measurements_count") };
+    if (I.t < 0 || I.p < 0 || I.c < 0)
+        return [];
+    const out = [];
+    for (let i = 1; i < lines.length; i++) {
+        const r = splitCSVLine(lines[i]);
+        if (r.length < 4)
+            continue;
+        const day = (r[I.t] || "").slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day))
+            continue;
+        const kw = (j) => (j >= 0 ? (parseFloat(r[j]) || 0) / 1000 : 0); // Wh -> kWh
+        const n = I.n >= 0 ? parseInt(r[I.n], 10) || 0 : 1440;
+        out.push({ id: day, s: day + "T12:00:00.000Z", day, n, partial: n < 1435,
+            prod: kw(I.p), cons: kw(I.c), bc: kw(I.bc), bd: kw(I.bd), feed: kw(I.f), buy: kw(I.g) });
+    }
+    return out;
+}
+function parsePower(text) {
+    const lines = text.trim().split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2)
+        return [];
+    const head = splitCSVLine(lines[0]).map((h) => h.trim().toLowerCase());
+    const ix = (n) => head.indexOf(n);
+    const I = { t: ix("timestamp"), p: ix("production"), c: ix("consumption"),
+        bc: ix("battery_charge"), bd: ix("battery_discharge"), gf: ix("grid_feedin"),
+        gc: ix("grid_consumption"), soc: ix("battery_state_of_charge"), dc: ix("direct_consumption") };
+    if (I.t < 0 || I.p < 0 || I.dc < 0)
+        return [];
+    const out = [];
+    for (let i = 1; i < lines.length; i++) {
+        const r = splitCSVLine(lines[i]);
+        if (r.length < 5)
+            continue;
+        const t = new Date(r[I.t]);
+        if (isNaN(t))
+            continue;
+        const w = (j) => (j >= 0 ? parseFloat(r[j]) || 0 : 0);
+        out.push({ id: r[I.t], s: t.toISOString(), t: t.getTime(),
+            p: w(I.p), c: w(I.c), bc: w(I.bc), bd: w(I.bd), gf: w(I.gf), gc: w(I.gc), soc: w(I.soc), dc: w(I.dc) });
+    }
+    return out;
+}
+/* Laufender Solaranteil im Speicher: was reingeht, ist solar, soweit
+   die Erzeugung den Direktverbrauch übersteigt – der Rest ist Netzstrom. */
+function batterySolarFraction(buckets, hours = 3) {
+    let content = 0, solar = 0;
+    const out = new Map();
+    for (const b of buckets) {
+        const chg = (b.bc * hours) / 1000, dis = (b.bd * hours) / 1000;
+        const surplus = Math.max(0, (b.p - b.dc) * hours) / 1000;
+        if (content > 0)
+            solar -= dis * (solar / content);
+        content = Math.max(0, content - dis);
+        content += chg;
+        solar += Math.min(chg, surplus);
+        solar = Math.max(0, Math.min(solar, content));
+        out.set(b.id, content > 0 ? solar / content : 1);
+    }
+    return out;
+}
+/* Ordnet jeden Ladevorgang den 3-Stunden-Fenstern zu, die er berührt,
+   und teilt die Energie im Verhältnis auf, in dem das Haus gerade versorgt wurde. */
+function attributeCharging(charges, buckets, hours = 3) {
+    var _a;
+    if (!buckets.length || !charges.length)
+        return null;
+    const span = hours * 3600e3;
+    const byTime = [...buckets].sort((a, b) => a.t - b.t);
+    const frac = batterySolarFraction(byTime, hours); // muss chronologisch laufen
+    let direct = 0, battSun = 0, battGrid = 0, grid = 0, matched = 0, unmatched = 0;
+    const perSession = new Map();
+    for (const c of charges) {
+        const s = new Date(c.s).getTime();
+        const e = Math.max(new Date(c.e).getTime(), s + 60e3);
+        const total = e - s;
+        let acc = { direct: 0, battSun: 0, battGrid: 0, grid: 0, seen: 0 };
+        // erstes Fenster suchen, das nicht schon vor dem Ladebeginn endet
+        let lo = 0, hi = byTime.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (byTime[mid].t + span <= s)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        for (let i = lo; i < byTime.length && byTime[i].t < e; i++) {
+            const b = byTime[i];
+            const share = (Math.min(e, b.t + span) - Math.max(s, b.t)) / total;
+            const ev = c.kwh * share;
+            acc.seen += ev;
+            const cons = b.c;
+            if (cons <= 0) {
+                acc.grid += ev;
+                continue;
+            }
+            const d = (b.dc / cons) * ev, bd = (b.bd / cons) * ev, g = (b.gc / cons) * ev;
+            const norm = d + bd + g;
+            const k = norm > 0 ? ev / norm : 0;
+            const f = (_a = frac.get(b.id)) !== null && _a !== void 0 ? _a : 1;
+            acc.direct += d * k;
+            acc.battSun += bd * k * f;
+            acc.battGrid += bd * k * (1 - f);
+            acc.grid += g * k;
+        }
+        if (acc.seen <= 0) {
+            unmatched += c.kwh;
+            continue;
+        }
+        matched += c.kwh;
+        direct += acc.direct;
+        battSun += acc.battSun;
+        battGrid += acc.battGrid;
+        grid += acc.grid;
+        perSession.set(c.id, (acc.direct + acc.battSun) / Math.max(c.kwh, 1e-9));
+    }
+    if (matched <= 0)
+        return null;
+    const sun = direct + battSun;
+    return { direct, battSun, battGrid, grid, matched, unmatched, perSession,
+        batt: battSun + battGrid, solarPct: (sun / matched) * 100, sun, grey: battGrid + grid };
+}
+/* ---------- CSV-Ausgabe ----------
+   Semikolon als Trenner, Dezimalkomma und BOM, damit Excel in deutscher
+   Spracheinstellung die Datei ohne Nacharbeit richtig öffnet. */
+function toCSV(headers, rows) {
+    const esc = (v) => {
+        const t = v === null || v === undefined ? "" : String(v);
+        return /[";\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    return "\uFEFF" + [headers, ...rows].map((r) => r.map(esc).join(";")).join("\r\n");
+}
+const dec = (n, d = 2) => (n === null || n === undefined || !isFinite(n) ? "" : n.toFixed(d).replace(".", ","));
+const csvDate = (iso) => new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+const csvTime = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+/* ---------- Helpers ---------- */
+const num = (n, d = 0) => n === null || n === undefined || !isFinite(n) ? "–" : n.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const dstr = (iso) => new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
+const tstr = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const monthKey = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+const monthLabel = (k) => { const [y, m] = k.split("-"); return new Date(+y, +m - 1, 1).toLocaleDateString("de-DE", { month: "short" }) + " " + y.slice(2); };
+const dayKey = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+function mergeById(oldArr, newArr) {
+    const map = new Map(oldArr.map((x) => [x.id, x]));
+    let added = 0, updated = 0;
+    for (const n of newArr) {
+        const prev = map.get(n.id);
+        if (!prev) {
+            map.set(n.id, n);
+            added++;
+            continue;
+        }
+        const merged = { ...prev, ...n };
+        if (JSON.stringify(merged) !== JSON.stringify(prev)) {
+            map.set(n.id, merged);
+            updated++;
+        }
+    }
+    return [Array.from(map.values()).sort((a, b) => a.s.localeCompare(b.s)), added, updated];
+}
+/* Tachostand ist verlässlicher als die Summe der Einzelfahrten */
+function kmFromOdo(trips) {
+    const w = trips.filter((t) => t.odo != null);
+    if (w.length < 2)
+        return trips.reduce((a, t) => a + t.km, 0);
+    const first = w[0], last = w[w.length - 1];
+    const d = last.odo - (first.odo - first.km);
+    return d > 0 ? d : trips.reduce((a, t) => a + t.km, 0);
+}
+/* Häufige Orte aus den Startpunkten; Ziel einer Fahrt = Start der nächsten */
+function buildPlaces(trips) {
+    const cl = [];
+    for (const t of trips) {
+        if (t.lat == null)
+            continue;
+        const hit = cl.find((c) => distM(c.lat, c.lon, t.lat, t.lon) < RAD);
+        if (hit) {
+            hit.n++;
+            hit.lat += (t.lat - hit.lat) / hit.n;
+            hit.lon += (t.lon - hit.lon) / hit.n;
+            hit.labels[t.from] = (hit.labels[t.from] || 0) + 1;
+        }
+        else
+            cl.push({ lat: t.lat, lon: t.lon, n: 1, labels: { [t.from]: 1 } });
+    }
+    return cl
+        .map((c) => ({ ...c, name: Object.entries(c.labels).sort((a, b) => b[1] - a[1])[0][0] }))
+        .sort((a, b) => b.n - a.n);
+}
+/* ---------- Ephemeride: gemessener Tagesbogen über den Ladebalken ---------- */
+function SolarBand({ charges, buckets }) {
+    const hours = useMemo(() => {
+        const h = Array.from({ length: 24 }, () => ({ grn: 0, grid: 0, ext: 0 }));
+        for (const c of charges) {
+            const st = new Date(c.s), en = new Date(c.e);
+            let mins = Math.min(Math.max(1, Math.round((en - st) / 60000)), 1440);
+            const per = c.kwh / mins, share = c.kwh > 0 ? (c.grn || 0) / c.kwh : 0;
+            for (let i = 0; i < mins; i++) {
+                const hr = new Date(st.getTime() + i * 60000).getHours();
+                if (c.src === "ext")
+                    h[hr].ext += per;
+                else {
+                    h[hr].grn += per * share;
+                    h[hr].grid += per * (1 - share);
+                }
+            }
+        }
+        return h;
+    }, [charges]);
+    /* Der Bogen ist der gemittelte Tagesgang deiner Anlage, keine Zierkurve. */
+    const arc = useMemo(() => {
+        if (!buckets || !buckets.length)
+            return null;
+        const slot = Array.from({ length: 8 }, () => ({ sum: 0, n: 0 }));
+        for (const b of buckets) {
+            const k = Math.floor(new Date(b.t).getHours() / 3);
+            slot[k].sum += b.p;
+            slot[k].n++;
+        }
+        const pts = slot.map((x, i) => ({ h: i * 3 + 1.5, w: x.n ? x.sum / x.n : 0 }));
+        const peak = Math.max(1, ...pts.map((p) => p.w));
+        return { pts, peak };
+    }, [buckets]);
+    const max = Math.max(0.001, ...hours.map((x) => x.grn + x.grid + x.ext));
+    const W = 340, H = 132, pad = 8, base = H - 20, bw = (W - pad * 2) / 24;
+    const xOf = (h) => pad + h * bw;
+    const curve = arc
+        ? arc.pts.map((p, i) => {
+            const x = xOf(p.h), y = base - (p.w / arc.peak) * (H - 46);
+            return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(" ")
+        : null;
+    return (React.createElement("div", { className: "rise", style: { background: C.ink, padding: "16px 14px 12px", borderRadius: 2 } },
+        React.createElement("div", { className: "mno", style: { fontSize: 9.5, letterSpacing: ".18em", color: "#7C8397", marginBottom: 10 } }, "TAGESGANG"),
+        React.createElement("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", style: { display: "block" }, role: "img", "aria-label": "Mittlerer Ertrag im Tagesverlauf mit den Zeiten, zu denen geladen wurde" },
+            React.createElement("defs", null,
+                React.createElement("linearGradient", { id: "arcfill", x1: "0", y1: "0", x2: "0", y2: "1" },
+                    React.createElement("stop", { offset: "0", stopColor: "#A8720C", stopOpacity: "0.30" }),
+                    React.createElement("stop", { offset: "1", stopColor: "#A8720C", stopOpacity: "0" }))),
+            [0, 6, 12, 18, 24].map((t) => (React.createElement("line", { key: t, x1: xOf(t), y1: "8", x2: xOf(t), y2: base, stroke: "#333A4C", strokeWidth: "0.5" }))),
+            curve && (React.createElement(React.Fragment, null,
+                React.createElement("path", { d: `${curve} L${xOf(22.5).toFixed(1)},${base} L${xOf(1.5).toFixed(1)},${base} Z`, fill: "url(#arcfill)" }),
+                React.createElement("path", { d: curve, fill: "none", stroke: "#A8720C", strokeWidth: "1.25", strokeLinejoin: "round", strokeLinecap: "round", opacity: "0.85" }))),
+            hours.map((h, i) => {
+                if (h.grn + h.grid + h.ext <= 0)
+                    return null;
+                const sc = (v) => (v / max) * (H - 58);
+                const gh = sc(h.grn), nh = sc(h.grid), eh = sc(h.ext);
+                const x = xOf(i) + 1.2, w = bw - 2.4;
+                return (React.createElement("g", { key: i },
+                    React.createElement("rect", { x: x, y: base - gh, width: w, height: gh, fill: "#D9A441" }),
+                    React.createElement("rect", { x: x, y: base - gh - nh, width: w, height: nh, fill: "#6B6E63" }),
+                    React.createElement("rect", { x: x, y: base - gh - nh - eh, width: w, height: eh, fill: "#8A8578" })));
+            }),
+            React.createElement("line", { x1: pad, y1: base, x2: W - pad, y2: base, stroke: "#5A6273", strokeWidth: "1" }),
+            [0, 6, 12, 18, 24].map((t) => (React.createElement("text", { key: t, x: xOf(t), y: H - 6, fill: "#7C8397", fontSize: "9", fontFamily: "IBM Plex Mono, monospace", textAnchor: t === 0 ? "start" : t === 24 ? "end" : "middle" }, String(t).padStart(2, "0"))))),
+        React.createElement("div", { className: "mno", style: { display: "flex", flexWrap: "wrap", gap: "5px 15px", fontSize: 9.5, color: "#7C8397", marginTop: 8 } },
+            [["Solarstrom", "#D9A441"], ["Netz zu Hause", "#6B6E63"], ["unterwegs", "#8A8578"]].map(([l, col]) => (React.createElement("span", { key: l },
+                React.createElement("span", { style: { display: "inline-block", width: 7, height: 7, background: col, marginRight: 6 } }),
+                l))),
+            arc && React.createElement("span", { style: { opacity: .8 } },
+                React.createElement("span", { style: { display: "inline-block", width: 12, height: 1.5, background: "#A8720C", marginRight: 6, verticalAlign: "middle" } }),
+                "mittlerer Ertrag"))));
+}
+/* ---------- Blocks ---------- */
+const Block = ({ title, note, children }) => (React.createElement("div", { style: { marginBottom: 30 } },
+    React.createElement(RuleLabel, null, title),
+    children,
+    note && React.createElement("p", { style: { fontSize: 11, color: C.ink3, lineHeight: 1.6, marginTop: 11 } }, note)));
+function Months({ trips, charges }) {
+    const rows = useMemo(() => {
+        var _a, _b;
+        const m = {};
+        for (const t of trips)
+            (m[_a = monthKey(t.s)] || (m[_a] = { km: 0, kwh: 0, tr: [] })).tr.push(t);
+        for (const c of charges)
+            (m[_b = monthKey(c.s)] || (m[_b] = { km: 0, kwh: 0, tr: [] })).kwh += c.kwh;
+        return Object.entries(m).sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([k, v]) => ({ k, kwh: v.kwh, km: kmFromOdo(v.tr) }));
+    }, [trips, charges]);
+    if (!rows.length)
+        return null;
+    const maxKm = Math.max(...rows.map((r) => r.km), 1);
+    return (React.createElement("div", null, rows.map((r) => (React.createElement("div", { key: r.k, style: { marginBottom: 14 } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } },
+            React.createElement("span", { className: "mno", style: { fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase" } }, monthLabel(r.k)),
+            React.createElement("span", { className: "mno", style: { fontSize: 11, color: C.ink2 } },
+                num(r.km),
+                " km \u00B7 ",
+                num(r.kwh, 1),
+                " kWh",
+                r.km > 0 && r.kwh > 0 ? ` · ${num((r.kwh / r.km) * 100, 1)} kWh/100` : "")),
+        React.createElement(Bar, { segments: [[(r.km / maxKm) * 100, C.fahrt]] }))))));
+}
+function WeekHeat({ trips }) {
+    const { grid, max } = useMemo(() => {
+        const g = Array.from({ length: 7 }, () => Array(24).fill(0));
+        for (const t of trips) {
+            const d = new Date(t.s);
+            g[(d.getDay() + 6) % 7][d.getHours()]++;
+        }
+        return { grid: g, max: Math.max(1, ...g.flat()) };
+    }, [trips]);
+    const days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+    return (React.createElement("div", null,
+        grid.map((row, r) => (React.createElement("div", { key: r, style: { display: "flex", alignItems: "center", gap: 5, marginBottom: 2 } },
+            React.createElement("span", { className: "mno", style: { fontSize: 9.5, color: C.ink3, width: 17, flexShrink: 0 } }, days[r]),
+            React.createElement("div", { style: { display: "flex", gap: 1, flex: 1 } }, row.map((v, h) => (React.createElement("div", { key: h, title: `${days[r]} ${h}:00 – ${v} Fahrten`, style: { flex: 1, aspectRatio: "1", borderRadius: 1, background: v === 0 ? "#D9D2C2" : C.fahrt, opacity: v === 0 ? 1 : 0.22 + 0.78 * (v / max) } }))))))),
+        React.createElement("div", { className: "mno", style: { display: "flex", justifyContent: "space-between", fontSize: 9, color: C.ink3, marginTop: 4, paddingLeft: 22 } }, ["00", "06", "12", "18", "23"].map((h) => React.createElement("span", { key: h }, h)))));
+}
+function LengthHist({ trips }) {
+    const bins = [[0, 2, "unter 2 km"], [2, 5, "2–5 km"], [5, 10, "5–10 km"], [10, 20, "10–20 km"], [20, 50, "20–50 km"], [50, Infinity, "über 50 km"]];
+    const counts = bins.map(([lo, hi]) => trips.filter((t) => t.km >= lo && t.km < hi).length);
+    const max = Math.max(1, ...counts);
+    return (React.createElement("div", null, bins.map(([, , label], i) => (React.createElement("div", { key: label, style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 6 } },
+        React.createElement("span", { className: "mno", style: { fontSize: 10.5, color: C.ink2, width: 66, flexShrink: 0 } }, label),
+        React.createElement("div", { style: { flex: 1 } },
+            React.createElement(Bar, { height: 13, segments: [[(counts[i] / max) * 100, C.fahrt]] })),
+        React.createElement("span", { className: "mno", style: { fontSize: 10.5, color: C.ink2, width: 24, textAlign: "right" } }, counts[i]))))));
+}
+function SunWait({ charges }) {
+    const home = charges.filter((c) => c.src !== "ext" && c.durMin != null);
+    if (!home.length)
+        return null;
+    const plug = home.reduce((a, c) => a + Math.max(0, (new Date(c.pe || c.e) - new Date(c.ps || c.s)) / 6e4), 0);
+    const chg = home.reduce((a, c) => a + c.durMin, 0);
+    const kwh = home.reduce((a, c) => a + c.kwh, 0);
+    if (plug <= 0 || chg <= 0)
+        return null;
+    const wait = Math.max(0, plug - chg);
+    return (React.createElement("div", null,
+        React.createElement("div", { style: { marginBottom: 9 } },
+            React.createElement(Bar, { height: 22, segments: [[(chg / plug) * 100, C.sonne]] })),
+        React.createElement("div", { className: "mno", style: { display: "flex", justifyContent: "space-between", fontSize: 11, color: C.ink2 } },
+            React.createElement("span", null,
+                num(chg / 60, 1),
+                " h geladen"),
+            React.createElement("span", null,
+                num(wait / 60, 1),
+                " h gewartet")),
+        React.createElement("div", { className: "mno", style: { fontSize: 11, color: C.ink2, marginTop: 8 } },
+            "\u00F8 Ladeleistung ",
+            num(kwh / (chg / 60), 2),
+            " kW \u00B7 ",
+            num((wait / plug) * 100),
+            " % der Steckzeit wartet der Wagen auf \u00DCberschuss")));
+}
+function WhereTo({ trips, cfg }) {
+    const rows = useMemo(() => {
+        const g = { home: { n: 0, km: 0 }, work: { n: 0, km: 0 }, other: { n: 0, km: 0 } };
+        for (const t of trips) {
+            if (t.dlat == null)
+                continue; // Ziel der letzten Fahrt ist noch unbekannt
+            const near = (p) => p && p.lat != null && distM(p.lat, p.lon, t.dlat, t.dlon) < RAD;
+            const k = near(cfg.home) ? "home" : near(cfg.work) ? "work" : "other";
+            g[k].n++;
+            g[k].km += t.km;
+        }
+        return g;
+    }, [trips, cfg]);
+    const total = Math.max(1, rows.home.n + rows.work.n + rows.other.n);
+    const items = [
+        ["nach Hause", rows.home, C.fahrt, !!cfg.home],
+        ["zur Arbeit", rows.work, C.sonne, !!cfg.work],
+        ["woanders hin", rows.other, C.ink3, true],
+    ];
+    return (React.createElement("div", null, items.map(([label, v, col, set]) => (React.createElement("div", { key: label, style: { marginBottom: 10, opacity: set ? 1 : 0.45 } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 3 } },
+            React.createElement("span", { style: { fontSize: 13 } },
+                label,
+                !set && React.createElement("span", { className: "mno", style: { fontSize: 10, color: C.ink3 } }, " \u2014 Ort nicht gesetzt")),
+            React.createElement("span", { className: "mno", style: { fontSize: 11, color: C.ink2 } },
+                v.n,
+                " Fahrten \u00B7 ",
+                num(v.km),
+                " km")),
+        React.createElement(Bar, { segments: [[(v.n / total) * 100, col]] }))))));
+}
+function PvMonths({ pv, evByDay }) {
+    const rows = useMemo(() => {
+        const m = {};
+        for (const d of pv) {
+            const k = d.day.slice(0, 7);
+            (m[k] || (m[k] = { prod: 0, cons: 0, feed: 0, buy: 0, ev: 0 }));
+            m[k].prod += d.prod;
+            m[k].cons += d.cons;
+            m[k].feed += d.feed;
+            m[k].buy += d.buy;
+            m[k].ev += evByDay[d.day] || 0;
+        }
+        return Object.entries(m).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => ({ k, ...v }));
+    }, [pv, evByDay]);
+    if (!rows.length)
+        return null;
+    const max = Math.max(1, ...rows.map((r) => r.prod));
+    return (React.createElement("div", null,
+        rows.map((r) => (React.createElement("div", { key: r.k, style: { marginBottom: 13 } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } },
+                React.createElement("span", { className: "mno", style: { fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase" } }, monthLabel(r.k)),
+                React.createElement("span", { className: "mno", style: { fontSize: 11, color: C.ink2 } },
+                    num(r.prod),
+                    " kWh",
+                    r.ev > 0 ? ` · ${num(r.ev)} ins Auto` : "",
+                    " \u00B7 ",
+                    num(r.cons > 0 ? (1 - r.buy / r.cons) * 100 : 0),
+                    " % autark")),
+            React.createElement(Bar, { height: 8, segments: [[(Math.min(r.ev, r.prod) / max) * 100, C.fahrt], [(Math.max(0, r.prod - r.ev) / max) * 100, C.sonne]] })))),
+        React.createElement("div", { className: "mno", style: { display: "flex", gap: 14, fontSize: 10, color: C.ink3, marginTop: 6 } }, [["Ertrag", C.sonne], ["Menge fürs Auto", C.fahrt]].map(([l, col]) => (React.createElement("span", { key: l },
+            React.createElement("span", { style: { display: "inline-block", width: 8, height: 8, background: col, borderRadius: 2, marginRight: 5 } }),
+            l))))));
+}
+function PowerSplit({ pv, carKwh }) {
+    const cons = pv.reduce((a, d) => a + d.cons, 0);
+    const feed = pv.reduce((a, d) => a + d.feed, 0);
+    const total = cons + feed;
+    if (total <= 0)
+        return null;
+    // Das Auto kann nie mehr sein als der gemessene Hausverbrauch. Reichen die
+    // Ladedaten weiter als die Sonnen-Daten, sonst überliefe der Balken.
+    const car = Math.min(Math.max(0, carKwh), cons);
+    const house = cons - car;
+    const seg = [["Auto", car, C.fahrt], ["übriges Haus", house, C.netz], ["eingespeist", feed, C.sonne]];
+    return (React.createElement("div", null,
+        React.createElement("div", { style: { marginBottom: 11 } },
+            React.createElement(Bar, { height: 22, segments: seg.map(([, v, col]) => [(v / total) * 100, col]) })),
+        seg.map(([l, v, col]) => (React.createElement("div", { key: l, style: { display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "4px 0" } },
+            React.createElement("span", { style: { color: C.ink2 } },
+                React.createElement("span", { style: { display: "inline-block", width: 8, height: 8, background: col, borderRadius: 2, marginRight: 7 } }),
+                l),
+            React.createElement("span", { className: "mno fig", style: { fontWeight: 500 } },
+                num(v),
+                " kWh \u00B7 ",
+                num((v / total) * 100),
+                " %"))))));
+}
+/* Fenster mit vollem Speicher, laufender Einspeisung und stehendem Auto:
+   Strom, der ins Netz ging, obwohl er ins Auto gepasst hätte. */
+function findSurplus(buckets, charges, hours = 3) {
+    if (!buckets.length)
+        return null;
+    const span = hours * 3600e3;
+    // Ladezeiten zu überschneidungsfreien Blöcken verschmelzen, dann genügt
+    // je Fenster eine binäre Suche statt eines Durchlaufs über alle Ladungen.
+    const busy = charges
+        .map((c) => [new Date(c.s).getTime(), new Date(c.e).getTime()])
+        .sort((a, b) => a[0] - b[0])
+        .reduce((acc, cur) => {
+        const last = acc[acc.length - 1];
+        if (last && cur[0] <= last[1])
+            last[1] = Math.max(last[1], cur[1]);
+        else
+            acc.push([cur[0], cur[1]]);
+        return acc;
+    }, []);
+    const overlaps = (t0, t1) => {
+        let lo = 0, hi = busy.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (busy[mid][1] <= t0)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo < busy.length && busy[lo][0] < t1;
+    };
+    const grid = Array.from({ length: 7 }, () => Array(8).fill(0));
+    let total = 0, windows = 0;
+    for (const b of buckets) {
+        if (overlaps(b.t, b.t + span) || b.soc < 97 || b.gf <= 100)
+            continue;
+        const kwh = (b.gf * hours) / 1000;
+        total += kwh;
+        windows++;
+        const d = new Date(b.t);
+        grid[(d.getDay() + 6) % 7][Math.floor(d.getHours() / 3)] += kwh;
+    }
+    return { total, windows, grid, checked: buckets.length };
+}
+function SurplusHeat({ data }) {
+    const days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+    const max = Math.max(0.001, ...data.grid.flat());
+    return (React.createElement("div", null,
+        data.grid.map((row, r) => (React.createElement("div", { key: r, style: { display: "flex", alignItems: "center", gap: 5, marginBottom: 3 } },
+            React.createElement("span", { className: "mno", style: { fontSize: 9.5, color: C.ink3, width: 17, flexShrink: 0 } }, days[r]),
+            React.createElement("div", { style: { display: "flex", gap: 2, flex: 1 } }, row.map((v, h) => (React.createElement("div", { key: h, title: `${days[r]} ${h * 3}–${h * 3 + 3} Uhr: ${v.toFixed(1)} kWh eingespeist`, style: { flex: 1, height: 16, borderRadius: 1, background: v === 0 ? "#D9D2C2" : C.sonne, opacity: v === 0 ? 1 : 0.25 + 0.75 * (v / max) } }))))))),
+        React.createElement("div", { className: "mno", style: { display: "flex", justifyContent: "space-between", fontSize: 9, color: C.ink3, marginTop: 4, paddingLeft: 22 } }, ["00", "06", "12", "18", "24"].map((h) => React.createElement("span", { key: h }, h)))));
+}
+/* ---------- Manuelle Fremdladung ---------- */
+function ExtForm({ onSave, onCancel }) {
+    const now = new Date(), p2 = (n) => String(n).padStart(2, "0");
+    const [date, setDate] = useState(`${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`);
+    const [time, setTime] = useState(`${p2(now.getHours())}:${p2(now.getMinutes())}`);
+    const [kwh, setKwh] = useState("");
+    const [price, setPrice] = useState("");
+    const [mode, setMode] = useState("total");
+    const [place, setPlace] = useState("");
+    const [err, setErr] = useState("");
+    const k = parseFloat(String(kwh).replace(",", ".")) || 0;
+    const p = parseFloat(String(price).replace(",", ".")) || 0;
+    const total = mode === "total" ? p : p * k;
+    const submit = () => {
+        if (!date)
+            return setErr("Bitte ein Datum angeben.");
+        if (k <= 0)
+            return setErr("Bitte die geladene Energie in kWh angeben.");
+        const [Y, Mo, D] = date.split("-").map(Number);
+        const [h, mi] = (time || "12:00").split(":").map(Number);
+        const st = new Date(Y, Mo - 1, D, h || 0, mi || 0);
+        if (isNaN(st))
+            return setErr("Datum oder Uhrzeit ist ungültig.");
+        onSave({ id: "x" + st.getTime() + "-" + Math.random().toString(36).slice(2, 7), s: st.toISOString(),
+            e: new Date(st.getTime() + 45 * 6e4).toISOString(), kwh: k, eur: Math.round(total * 100) / 100, place: place.trim() });
+    };
+    const field = { padding: "9px 10px", border: `1px solid ${C.line}`, borderRadius: 2, fontSize: 14, background: "#FCFAF5", color: C.ink, width: "100%" };
+    const lab = { fontSize: 11, color: C.ink2, display: "block", marginBottom: 4 };
+    return (React.createElement("div", { className: "rise", style: { background: C.card, border: `1px solid ${C.line}`, borderRadius: 2, padding: 15, marginBottom: 18 } },
+        React.createElement("div", { className: "dsp", style: { fontSize: 22, marginBottom: 14 } }, "Ladung unterwegs"),
+        React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9, marginBottom: 10 } },
+            React.createElement("div", null,
+                React.createElement("label", { style: lab, htmlFor: "xd" }, "Datum"),
+                React.createElement("input", { id: "xd", type: "date", value: date, onChange: (e) => setDate(e.target.value), className: "mno", style: field })),
+            React.createElement("div", null,
+                React.createElement("label", { style: lab, htmlFor: "xt" }, "Uhrzeit"),
+                React.createElement("input", { id: "xt", type: "time", value: time, onChange: (e) => setTime(e.target.value), className: "mno", style: field }))),
+        React.createElement("div", { style: { marginBottom: 10 } },
+            React.createElement("label", { style: lab, htmlFor: "xk" }, "Geladen (kWh)"),
+            React.createElement("input", { id: "xk", type: "number", inputMode: "decimal", step: "0.01", min: "0", placeholder: "z. B. 32,4", value: kwh, onChange: (e) => { setKwh(e.target.value); setErr(""); }, className: "mno", style: field })),
+        React.createElement("div", { style: { marginBottom: 10 } },
+            React.createElement("label", { style: lab, htmlFor: "xp" }, "Preis"),
+            React.createElement("div", { style: { display: "flex", gap: 7 } },
+                React.createElement("input", { id: "xp", type: "number", inputMode: "decimal", step: "0.01", min: "0", placeholder: mode === "total" ? "z. B. 18,50" : "z. B. 0,59", value: price, onChange: (e) => setPrice(e.target.value), className: "mno", style: { ...field, flex: 1 } }),
+                React.createElement("div", { style: { display: "flex", background: "#D9D2C2", borderRadius: 2, padding: 3, flexShrink: 0 } }, [["total", "€ gesamt"], ["unit", "€/kWh"]].map(([m, l]) => (React.createElement("button", { key: m, onClick: () => setMode(m), className: "bdy", style: { border: "none", background: mode === m ? C.ink : "transparent", color: mode === m ? C.paper : C.ink2, borderRadius: 2, padding: "6px 10px", fontSize: 11, cursor: "pointer", whiteSpace: "nowrap" } }, l))))),
+            k > 0 && p > 0 && React.createElement("div", { className: "mno", style: { fontSize: 11, color: C.ink2, marginTop: 6 } },
+                num(total, 2),
+                " \u20AC gesamt \u00B7 ",
+                num(total / k, 3),
+                " \u20AC/kWh")),
+        React.createElement("div", { style: { marginBottom: 14 } },
+            React.createElement("label", { style: lab, htmlFor: "xo" },
+                "Ort oder Anbieter ",
+                React.createElement("span", { style: { color: C.ink3 } }, "\u2014 optional")),
+            React.createElement("input", { id: "xo", type: "text", placeholder: "z. B. EnBW Offenburg", value: place, onChange: (e) => setPlace(e.target.value), style: field })),
+        err && React.createElement("div", { className: "mno", style: { fontSize: 11.5, color: C.warn, marginBottom: 10 } }, err),
+        React.createElement("div", { style: { display: "flex", gap: 8 } },
+            React.createElement("button", { onClick: submit, className: "bdy", style: { flex: 1, background: C.ink, color: "#fff", border: "none", borderRadius: 2, padding: 11, fontSize: 10.5, letterSpacing: ".14em", textTransform: "uppercase", cursor: "pointer" } }, "Ladung speichern"),
+            React.createElement("button", { onClick: onCancel, className: "bdy", style: { background: "transparent", border: `1px solid ${C.line}`, color: C.ink2, borderRadius: 2, padding: "11px 17px", fontSize: 10.5, letterSpacing: ".14em", textTransform: "uppercase", cursor: "pointer" } }, "Abbrechen"))));
+}
+/* ---------- App ---------- */
+const PERIODS = [["31", "1 Monat"], ["92", "3 Monate"], ["365", "1 Jahr"], ["all", "Alles"]];
+function EC3Cockpit() {
+    const [trips, setTrips] = useState([]);
+    const [charges, setCharges] = useState([]);
+    const [ext, setExt] = useState([]);
+    const [pv, setPv] = useState([]);
+    const [pw, setPw] = useState([]);
+    const [cfg, setCfg] = useState({ grid: 0.32, solar: 0.08, minKwh: 0.5, home: null, work: null });
+    const [tab, setTab] = useState("uebersicht");
+    const [period, setPeriod] = useState("all");
+    const [status, setStatus] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [formOpen, setFormOpen] = useState(false);
+    const fileRef = useRef(null);
+    useEffect(() => {
+        (async () => {
+            try {
+                const s = window.storage;
+                if (s) {
+                    const grab = async (k) => { try {
+                        const r = await s.get(k, false);
+                        return r ? JSON.parse(r.value) : null;
+                    }
+                    catch {
+                        return null;
+                    } };
+                    const [t, c, x, v, w, g] = await Promise.all([grab("ec3:trips"), grab("ec3:charges"), grab("ec3:ext"), grab("ec3:pv"), grab("ec3:pw"), grab("ec3:cfg")]);
+                    if (t)
+                        setTrips(t);
+                    if (c)
+                        setCharges(c);
+                    if (x)
+                        setExt(x);
+                    if (v)
+                        setPv(v);
+                    if (w)
+                        setPw(w);
+                    if (g)
+                        setCfg((p) => ({ ...p, ...g }));
+                }
+            }
+            catch (e) { /* Erststart */ }
+            setLoading(false);
+        })();
+    }, []);
+    const save = async (key, val) => {
+        try {
+            if (window.storage)
+                await window.storage.set(key, JSON.stringify(val), false);
+        }
+        catch (e) {
+            setStatus({ bad: true, msg: "Speichern fehlgeschlagen. Die Daten sind in dieser Sitzung da, aber nicht dauerhaft." });
+        }
+    };
+    const setCfgSaved = (patch) => { const v = { ...cfg, ...patch }; setCfg(v); save("ec3:cfg", v); };
+    const tripsRef = useRef(trips), chargesRef = useRef(charges), pvRef = useRef(pv), pwRef = useRef(pw);
+    useEffect(() => { tripsRef.current = trips; }, [trips]);
+    useEffect(() => { chargesRef.current = charges; }, [charges]);
+    useEffect(() => { pvRef.current = pv; }, [pv]);
+    useEffect(() => { pwRef.current = pw; }, [pw]);
+    const addExt = async (entry) => {
+        const next = [...ext, entry].sort((a, b) => a.s.localeCompare(b.s));
+        setExt(next);
+        await save("ec3:ext", next);
+        setStatus({ msg: `${num(entry.kwh, 2)} kWh für ${num(entry.eur, 2)} € gespeichert.` });
+    };
+    const removeExt = async (id) => {
+        const next = ext.filter((e) => e.id !== id);
+        setExt(next);
+        await save("ec3:ext", next);
+        setStatus({ msg: "Ladung gelöscht." });
+    };
+    /* --- Import / Backup --- */
+    const ingest = async (name, text) => {
+        var _a, _b, _c;
+        if (/^\s*\{/.test(text) && /"ec3"/.test(text)) {
+            const b = JSON.parse(text);
+            if (b.trips) {
+                setTrips(b.trips);
+                tripsRef.current = b.trips;
+                await save("ec3:trips", b.trips);
+            }
+            if (b.charges) {
+                setCharges(b.charges);
+                chargesRef.current = b.charges;
+                await save("ec3:charges", b.charges);
+            }
+            if (b.ext) {
+                setExt(b.ext);
+                await save("ec3:ext", b.ext);
+            }
+            if (b.pv) {
+                setPv(b.pv);
+                pvRef.current = b.pv;
+                await save("ec3:pv", b.pv);
+            }
+            if (b.pw) {
+                setPw(b.pw);
+                pwRef.current = b.pw;
+                await save("ec3:pw", b.pw);
+            }
+            if (b.cfg) {
+                setCfg((p) => ({ ...p, ...b.cfg }));
+                await save("ec3:cfg", { ...cfg, ...b.cfg });
+            }
+            return `Sicherung wiederhergestellt: ${((_a = b.trips) === null || _a === void 0 ? void 0 : _a.length) || 0} Fahrten, ${((_b = b.charges) === null || _b === void 0 ? void 0 : _b.length) || 0} Ladungen, ${((_c = b.pv) === null || _c === void 0 ? void 0 : _c.length) || 0} PV-Tage`;
+        }
+        if (/BEGIN:VCALENDAR/i.test(text) || name.toLowerCase().endsWith(".ics")) {
+            const parsed = parseICS(text);
+            if (!parsed.length) {
+                setStatus({ bad: true, msg: "Keine Fahrten in der Datei gefunden." });
+                return null;
+            }
+            const [merged, added, upd] = mergeById(tripsRef.current, parsed);
+            tripsRef.current = merged;
+            setTrips(merged);
+            await save("ec3:trips", merged);
+            return `${added} neue Fahrten${upd ? `, ${upd} ergänzt` : ""}`;
+        }
+        if (/battery_state_of_charge/i.test(text) || /direct_consumption/i.test(text)) {
+            const parsed = parsePower(text);
+            if (!parsed.length) {
+                setStatus({ bad: true, msg: "Keine Leistungswerte in der Sonnen-Datei gefunden." });
+                return null;
+            }
+            const [merged, added, upd] = mergeById(pwRef.current, parsed);
+            pwRef.current = merged;
+            setPw(merged);
+            await save("ec3:pw", merged);
+            return `${added} neue Messfenster${upd ? `, ${upd} ergänzt` : ""}`;
+        }
+        if (/produced_energy/i.test(text)) {
+            const parsed = parseSonnen(text);
+            if (!parsed.length) {
+                setStatus({ bad: true, msg: "Keine Tageswerte in der Sonnen-Datei gefunden." });
+                return null;
+            }
+            const [merged, added, upd] = mergeById(pvRef.current, parsed);
+            pvRef.current = merged;
+            setPv(merged);
+            await save("ec3:pv", merged);
+            return `${added} neue PV-Tage${upd ? `, ${upd} ergänzt` : ""}`;
+        }
+        const parsed = parseMyenergi(text);
+        if (!parsed.length) {
+            setStatus({ bad: true, msg: "Keine Ladevorgänge in der Datei gefunden." });
+            return null;
+        }
+        const [merged, added, upd] = mergeById(chargesRef.current, parsed);
+        chargesRef.current = merged;
+        setCharges(merged);
+        await save("ec3:charges", merged);
+        return `${added} neue Ladungen${upd ? `, ${upd} ergänzt` : ""}`;
+    };
+    const onFiles = async (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = "";
+        const done = [];
+        for (const f of files) {
+            try {
+                const r = await ingest(f.name, await f.text());
+                if (r)
+                    done.push(r);
+            }
+            catch (err) {
+                setStatus({ bad: true, msg: `${f.name} konnte nicht gelesen werden. Erwartet werden der Tronity-ICS-Export, die myenergi-CSV oder eine Sicherung.` });
+                return;
+            }
+        }
+        if (done.length)
+            setStatus({ msg: done.join(" · ") });
+    };
+    const download = (name, text, mime) => {
+        try {
+            const blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+            return true;
+        }
+        catch (e) {
+            setStatus({ bad: true, msg: "Die Datei konnte nicht erzeugt werden." });
+            return false;
+        }
+    };
+    const stamp = () => (newest ? new Date(newest) : new Date()).toISOString().slice(0, 10);
+    const backup = () => {
+        if (download(`ec3-sicherung-${stamp()}.json`, JSON.stringify({ ec3: 1, saved: new Date().toISOString(), trips, charges, ext, pv, pw, cfg }), "application/json"))
+            setStatus({ msg: "Sicherung heruntergeladen." });
+    };
+    const exportTrips = () => {
+        const rows = fTrips.map((t) => {
+            var _a;
+            const near = (pl) => pl && pl.lat != null && t.dlat != null && distM(pl.lat, pl.lon, t.dlat, t.dlon) < RAD;
+            const tagged = cfg.home || cfg.work; // ohne festgelegte Orte gibt es nichts einzuordnen
+            const ziel = !tagged || t.dlat == null ? "" : near(cfg.home) ? "Zuhause" : near(cfg.work) ? "Arbeit" : "sonstige";
+            return [csvDate(t.s), csvTime(t.s), csvTime(t.e),
+                dec((new Date(t.e) - new Date(t.s)) / 6e4, 0), dec(t.km, 0), (_a = t.odo) !== null && _a !== void 0 ? _a : "", t.from, t.to, ziel];
+        });
+        if (!rows.length)
+            return setStatus({ bad: true, msg: "Im gewählten Zeitraum liegen keine Fahrten." });
+        if (download(`ec3-fahrten-${stamp()}.csv`, toCSV(["Datum", "Start", "Ende", "Dauer (min)", "Strecke (km)", "Kilometerstand", "Von", "Nach", "Ziel"], rows), "text/csv;charset=utf-8"))
+            setStatus({ msg: `${rows.length} Fahrten als CSV heruntergeladen.` });
+    };
+    const exportCharges = () => {
+        const rows = all.map((c) => {
+            var _a;
+            const isExt = c.src === "ext";
+            const measured = isExt ? null : (_a = ATTR === null || ATTR === void 0 ? void 0 : ATTR.perSession) === null || _a === void 0 ? void 0 : _a.get(c.id);
+            const solar = isExt ? 0 : measured != null ? measured : c.kwh > 0 ? (c.grn || 0) / c.kwh : 0;
+            const quelle = isExt ? "" : measured != null ? "Sonnen-Messung" : "Zappi";
+            const eur = isExt ? c.eur : c.kwh * solar * cfg.solar + c.kwh * (1 - solar) * cfg.grid;
+            return [csvDate(c.s), csvTime(c.s), csvTime(c.e), isExt ? "unterwegs" : "zuhause",
+                dec(c.kwh, 2), isExt ? "" : dec(solar * 100, 1), quelle,
+                dec(eur, 2), c.kwh > 0 ? dec(eur / c.kwh, 3) : "", isExt ? c.place || "" : ""];
+        });
+        if (!rows.length)
+            return setStatus({ bad: true, msg: "Im gewählten Zeitraum liegen keine Ladungen." });
+        if (download(`ec3-ladungen-${stamp()}.csv`, toCSV(["Datum", "Start", "Ende", "Quelle", "Geladen (kWh)", "Solaranteil (%)", "Ermittelt aus", "Kosten (EUR)", "EUR/kWh", "Ort"], rows), "text/csv;charset=utf-8"))
+            setStatus({ msg: `${rows.length} Ladungen als CSV heruntergeladen.` });
+    };
+    /* Belegung der Ablage; die Grenze gilt je Schlüssel, nicht in Summe. */
+    const usage = useMemo(() => {
+        const size = (x) => { try {
+            return new Blob([JSON.stringify(x)]).size;
+        }
+        catch {
+            return JSON.stringify(x).length;
+        } };
+        const parts = [["Fahrten", size(trips)], ["Ladungen", size(charges) + size(ext)],
+            ["PV-Tage", size(pv)], ["Messfenster", size(pw)]];
+        const largest = Math.max(...parts.map(([, v]) => v));
+        return { parts, largest, total: parts.reduce((a, [, v]) => a + v, 0), limit: 5 * 1024 * 1024 };
+    }, [trips, charges, ext, pv, pw]);
+    /* --- Ableitungen --- */
+    const tripsGeo = useMemo(() => {
+        const s = [...trips].sort((a, b) => a.s.localeCompare(b.s));
+        return s.map((t, i) => { var _a, _b, _c, _d; return ({ ...t, dlat: (_b = (_a = s[i + 1]) === null || _a === void 0 ? void 0 : _a.lat) !== null && _b !== void 0 ? _b : null, dlon: (_d = (_c = s[i + 1]) === null || _c === void 0 ? void 0 : _c.lon) !== null && _d !== void 0 ? _d : null }); });
+    }, [trips]);
+    const places = useMemo(() => buildPlaces(tripsGeo).slice(0, 10), [tripsGeo]);
+    /* Anker ist der neueste Datenpunkt, nicht der heutige Tag.
+       Sonst laufen die Fenster zwischen zwei Importen leer. */
+    const anchor = useMemo(() => {
+        let max = 0;
+        for (const arr of [trips, charges, ext, pv, pw]) {
+            for (const x of arr) {
+                const t = new Date(x.s).getTime();
+                if (t > max)
+                    max = t;
+            }
+        }
+        return max || Date.now();
+    }, [trips, charges, ext, pv, pw]);
+    const cutoff = useMemo(() => (period === "all" ? null : anchor - +period * 864e5), [period, anchor]);
+    const inPeriod = (x) => !cutoff || new Date(x.s).getTime() >= cutoff;
+    const fTrips = useMemo(() => tripsGeo.filter(inPeriod), [tripsGeo, cutoff]);
+    const tiny = useMemo(() => charges.filter((c) => c.kwh < cfg.minKwh && inPeriod(c)), [charges, cfg.minKwh, cutoff]);
+    const fCharges = useMemo(() => charges.filter((c) => c.kwh >= cfg.minKwh && inPeriod(c)), [charges, cfg.minKwh, cutoff]);
+    const fExt = useMemo(() => ext.filter(inPeriod), [ext, cutoff]);
+    const fPv = useMemo(() => pv.filter(inPeriod).sort((a, b) => a.day.localeCompare(b.day)), [pv, cutoff]);
+    const fPw = useMemo(() => pw.filter(inPeriod).sort((a, b) => a.t - b.t), [pw, cutoff]);
+    const ATTR = useMemo(() => attributeCharging(fCharges, fPw), [fCharges, fPw]);
+    const SURPLUS = useMemo(() => findSurplus(fPw, fCharges), [fPw, fCharges]);
+    /* Aufteilung des Heimladestroms in Sonne und Grau.
+       Beste verfügbare Quelle: Leistungsdaten > Zappi-Flag. */
+    const split = useMemo(() => {
+        const kwh = fCharges.reduce((a, c) => a + c.kwh, 0);
+        const grn = fCharges.reduce((a, c) => a + c.grn, 0);
+        if (!kwh)
+            return { sun: 0, grey: 0, kwh: 0, source: "none" };
+        if (ATTR && ATTR.matched > 0) {
+            const ratio = grn / kwh;
+            return { sun: ATTR.sun + ATTR.unmatched * ratio, grey: ATTR.grey + ATTR.unmatched * (1 - ratio),
+                kwh, source: "power", direct: ATTR.direct, batt: ATTR.batt, grid: ATTR.grid, matched: ATTR.matched };
+        }
+        return { sun: grn, grey: kwh - grn, kwh, source: "zappi" };
+    }, [fCharges, ATTR]);
+    const evByDay = useMemo(() => {
+        const m = {};
+        for (const c of fCharges)
+            m[dayKey(c.s)] = (m[dayKey(c.s)] || 0) + c.kwh;
+        return m;
+    }, [fCharges]);
+    /* Strenge Untergrenze: Netzstrom, der zwingend ins Auto floss.
+       Alles andere kann der Rest des Hauses gezogen haben. */
+    const PV = useMemo(() => {
+        if (!fPv.length)
+            return null;
+        const sum = (k) => fPv.reduce((a, d) => a + d[k], 0);
+        const prod = sum("prod"), cons = sum("cons"), feed = sum("feed"), buy = sum("buy");
+        // Auto-Energie nur an Tagen zählen, für die auch PV-Daten vorliegen
+        const pvDays = new Set(fPv.map((d) => d.day));
+        const carTotal = Object.entries(evByDay).reduce((a, [d, v]) => a + (pvDays.has(d) ? v : 0), 0);
+        return { prod, cons, feed, buy, carTotal,
+            autarkie: cons > 0 ? (1 - buy / cons) * 100 : null,
+            eigen: prod > 0 ? (1 - feed / prod) * 100 : null,
+            carShare: cons > 0 ? (carTotal / cons) * 100 : null };
+    }, [fPv, evByDay]);
+    const all = useMemo(() => [
+        ...fCharges.map((c) => ({ ...c, src: "home" })),
+        ...fExt.map((e) => ({ ...e, e: e.e || e.s, grn: 0, src: "ext" })),
+    ].sort((a, b) => a.s.localeCompare(b.s)), [fCharges, fExt]);
+    const M = useMemo(() => {
+        const kmOdo = kmFromOdo(fTrips);
+        const kmSum = fTrips.reduce((a, t) => a + t.km, 0);
+        const odo = trips.reduce((a, t) => (t.odo && t.odo > a ? t.odo : a), 0);
+        const drive = fTrips.reduce((a, t) => a + (new Date(t.e) - new Date(t.s)) / 3.6e6, 0);
+        const homeKwh = fCharges.reduce((a, c) => a + c.kwh, 0);
+        const grn = fCharges.reduce((a, c) => a + c.grn, 0);
+        const extKwh = fExt.reduce((a, e) => a + e.kwh, 0);
+        const extEur = fExt.reduce((a, e) => a + e.eur, 0);
+        const kwh = homeKwh + extKwh;
+        const cost = split.sun * cfg.solar + split.grey * cfg.grid + extEur;
+        return {
+            km: kmOdo, kmSum, gap: kmOdo - kmSum, odo, drive, homeKwh, extKwh, extEur, grn, kwh, cost,
+            solarPct: kwh > 0 ? (split.sun / kwh) * 100 : null,
+            zappiPct: homeKwh > 0 ? (grn / homeKwh) * 100 : null,
+            extPct: kwh > 0 ? (extKwh / kwh) * 100 : null,
+            extPerKwh: extKwh > 0 ? extEur / extKwh : null,
+            cons: kmOdo > 0 && kwh > 0 ? (kwh / kmOdo) * 100 : null,
+            eur100: kmOdo > 0 && cost > 0 ? (cost / kmOdo) * 100 : null,
+            avgSpeed: drive > 0 ? kmOdo / drive : null,
+        };
+    }, [fTrips, fCharges, fExt, trips, cfg, split]);
+    const newest = useMemo(() => (anchor && anchor !== 0 ? new Date(anchor).toISOString() : null), [anchor]);
+    const staleDays = useMemo(() => (newest ? Math.floor((Date.now() - new Date(newest)) / 864e5) : null), [newest]);
+    const Kpi = ({ label, value, unit, tone }) => (React.createElement("div", { style: { padding: "11px 0 9px", borderTop: `1px solid ${C.line}` } },
+        React.createElement("div", { className: "mno", style: { fontSize: 9, letterSpacing: ".18em", color: C.ink3 } }, label),
+        React.createElement("div", { className: "dsp fig", style: { fontSize: 34, color: tone || C.ink, lineHeight: 1.05, marginTop: 4 } }, value),
+        React.createElement("div", { className: "mno", style: { fontSize: 9.5, color: C.ink2, marginTop: 2 } }, unit)));
+    const TabBtn = ({ id, children, wide }) => (React.createElement("button", { onClick: () => setTab(id), className: "mno", "aria-pressed": tab === id, style: { flex: wide ? 1 : "0 0 34px", padding: "8px 2px 7px", fontSize: 10, letterSpacing: ".12em",
+            textTransform: "uppercase", border: "none", background: "transparent",
+            color: tab === id ? C.ink : C.ink3, cursor: "pointer",
+            borderBottom: `2px solid ${tab === id ? C.sonne : "transparent"}`, transition: "color .15s" } }, children));
+    const empty = !trips.length && !charges.length && !ext.length && !pv.length && !pw.length;
+    const periodEmpty = !empty && !fTrips.length && !all.length && !fPv.length;
+    return (React.createElement("div", { className: "bdy", style: { background: C.paper, minHeight: "100vh", color: C.ink } },
+        React.createElement("style", null, FONTS),
+        React.createElement("div", { style: { maxWidth: 480, margin: "0 auto", padding: "22px 18px 48px" } },
+            React.createElement("header", { style: { marginBottom: 18 } },
+                React.createElement("div", { style: { display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingBottom: 9 } },
+                    React.createElement("div", null,
+                        React.createElement("div", { className: "dsp", style: { fontSize: 40, lineHeight: .9 } }, "\u00EBC3"),
+                        React.createElement("div", { className: "mno", style: { fontSize: 9, color: C.ink3, letterSpacing: ".18em", marginTop: 6 } }, newest ? `DATEN BIS ${dstr(newest)}` : "FAHRTEN & LADUNGEN")),
+                    M.odo > 0 && (React.createElement("div", { style: { textAlign: "right" } },
+                        React.createElement("div", { className: "mno", style: { fontSize: 9, color: C.ink3, letterSpacing: ".18em" } }, "KM-STAND"),
+                        React.createElement("div", { className: "dsp fig", style: { fontSize: 30, lineHeight: 1 } }, num(M.odo))))),
+                React.createElement("div", { style: { height: 2, background: C.rule } }),
+                React.createElement("div", { style: { height: 1, background: C.line, marginTop: 2 } })),
+            loading && React.createElement("div", { className: "mno", style: { fontSize: 12, color: C.ink3 } }, "Daten werden geladen \u2026"),
+            !loading && empty && (React.createElement("div", { className: "rise", style: { border: `1px solid ${C.line}`, borderRadius: 2, padding: 26, textAlign: "center" } },
+                React.createElement("div", { className: "dsp", style: { fontSize: 26, marginBottom: 8 } }, "Noch keine Daten"),
+                React.createElement("p", { style: { fontSize: 13, color: C.ink2, lineHeight: 1.5, margin: "0 0 16px" } }, "Lade den ICS-Export aus Tronity und die CSV aus myenergi hier hinein. Beide Dateien k\u00F6nnen gleichzeitig ausgew\u00E4hlt werden."),
+                React.createElement("button", { onClick: () => { var _a; return (_a = fileRef.current) === null || _a === void 0 ? void 0 : _a.click(); }, className: "bdy", style: { background: C.ink, color: "#fff", border: "none", borderRadius: 2, padding: "12px 24px", fontSize: 10.5, letterSpacing: ".14em", textTransform: "uppercase", cursor: "pointer" } }, "Dateien ausw\u00E4hlen"))),
+            !loading && !empty && (React.createElement(React.Fragment, null,
+                React.createElement("div", { style: { display: "flex", gap: 3, border: `1px solid ${C.line}`, padding: 3, borderRadius: 2, marginBottom: 14 } }, PERIODS.map(([id, l]) => (React.createElement("button", { key: id, onClick: () => setPeriod(id), className: "mno", "aria-pressed": period === id, style: { flex: 1, padding: "7px 2px", fontSize: 10, letterSpacing: ".06em", border: "none",
+                        background: period === id ? C.ink : "transparent", color: period === id ? C.paper : C.ink2,
+                        borderRadius: 1, cursor: "pointer", transition: "background .15s" } }, l)))),
+                newest && (React.createElement("div", { className: "mno", style: { fontSize: 10.5, color: staleDays > 45 ? C.warn : C.ink3, marginTop: -8, marginBottom: 14, lineHeight: 1.5 } },
+                    "Zeitraum ab dem letzten Datenstand gerechnet",
+                    staleDays > 45 ? ` — seit ${staleDays} Tagen nichts eingelesen` : "")),
+                periodEmpty ? (React.createElement("div", { style: { border: `1px solid ${C.line}`, borderRadius: 2, padding: 20, textAlign: "center" } },
+                    React.createElement("p", { style: { fontSize: 13, color: C.ink2, margin: 0, lineHeight: 1.5 } },
+                        "In diesem Zeitraum liegen keine Daten.",
+                        React.createElement("br", null),
+                        React.createElement("span", { className: "mno", style: { fontSize: 11.5, color: C.ink3 } },
+                            "Neuester Eintrag: ",
+                            newest ? dstr(newest) : "–")))) : (React.createElement(React.Fragment, null,
+                    all.length > 0 && React.createElement("div", { style: { marginBottom: 16 } },
+                        React.createElement(SolarBand, { charges: all, buckets: fPw })),
+                    React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: 18, marginBottom: 22 } },
+                        React.createElement(Kpi, { label: "GEFAHREN", value: num(M.km), unit: "km", tone: C.fahrt }),
+                        React.createElement(Kpi, { label: "GELADEN", value: num(M.kwh, 1), unit: "kWh", tone: C.sonne }),
+                        React.createElement(Kpi, { label: "VERBRAUCH", value: M.cons ? num(M.cons, 1) : "–", unit: "kWh/100km" }),
+                        React.createElement(Kpi, { label: "KOSTEN", value: M.eur100 ? num(M.eur100, 2) : "–", unit: "\u20AC/100km" })),
+                    React.createElement("div", { style: { display: "flex", gap: 2, borderBottom: `1px solid ${C.line}`, marginBottom: 24 } },
+                        React.createElement(TabBtn, { id: "uebersicht", wide: true }, "\u00DCbersicht"),
+                        React.createElement(TabBtn, { id: "muster", wide: true }, "Muster"),
+                        React.createElement(TabBtn, { id: "fahrten", wide: true }, "Fahrten"),
+                        React.createElement(TabBtn, { id: "ladungen", wide: true }, "Ladungen"),
+                        React.createElement(TabBtn, { id: "mehr" }, "\u2699")),
+                    tab === "uebersicht" && (React.createElement("div", { className: "rise" },
+                        M.solarPct !== null && (React.createElement("div", { style: { borderTop: `2px solid ${C.rule}`, borderBottom: `1px solid ${C.line}`, padding: "13px 0 14px", marginBottom: 26 } },
+                            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 } },
+                                React.createElement("span", { className: "mno", style: { fontSize: 10, letterSpacing: ".12em", color: C.ink3 } }, "SOLARANTEIL"),
+                                React.createElement("span", { className: "dsp fig", style: { fontSize: 30, color: C.sonne, lineHeight: 1 } },
+                                    num(M.solarPct),
+                                    " %")),
+                            React.createElement(Bar, { height: 9, segments: [[M.solarPct, C.sonne], [100 - M.solarPct, C.netz]] }),
+                            React.createElement("p", { className: "mno", style: { fontSize: 10.5, color: C.ink2, margin: "8px 0 0", lineHeight: 1.5 } }, split.source === "power"
+                                ? `Aus den Sonnen-Leistungsdaten zugeordnet. Die Zappi zählt nur ${num(M.zappiPct)} %, weil sie Speicherstrom nicht erkennt.`
+                                : `Nach dem Grün-Flag der Zappi${M.extKwh > 0 ? `, ${num(M.extKwh, 1)} kWh unterwegs` : ""}`),
+                            split.source === "power" && (React.createElement("div", { style: { borderTop: `1px solid ${C.line}`, marginTop: 10, paddingTop: 10 } },
+                                React.createElement("div", { style: { marginBottom: 9 } },
+                                    React.createElement(Bar, { height: 20, segments: [[split.direct, C.sonne], [split.batt, C.fahrt], [split.grid, C.netz]]
+                                            .map(([v, col]) => [(v / Math.max(split.matched, 1e-9)) * 100, col]) })),
+                                [["direkt vom Dach", split.direct, C.sonne], ["aus dem Speicher", split.batt, C.fahrt], ["aus dem Netz", split.grid, C.netz]].map(([l, v, col]) => (React.createElement("div", { key: l, style: { display: "flex", justifyContent: "space-between", fontSize: 12, padding: "3px 0" } },
+                                    React.createElement("span", { style: { color: C.ink2 } },
+                                        React.createElement("span", { style: { display: "inline-block", width: 8, height: 8, background: col, borderRadius: 2, marginRight: 7 } }),
+                                        l),
+                                    React.createElement("span", { className: "mno" },
+                                        num(v, 1),
+                                        " kWh \u00B7 ",
+                                        num((v / Math.max(split.matched, 1e-9)) * 100),
+                                        " %")))),
+                                React.createElement("p", { style: { fontSize: 10.5, color: C.ink3, lineHeight: 1.5, margin: "8px 0 0" } }, "Modellierte Aufteilung im 3-Stunden-Raster, keine Einzelmessung \u2013 rechne mit ein paar Prozent Unsch\u00E4rfe."))))),
+                        React.createElement(Block, { title: "PRO MONAT" },
+                            React.createElement(Months, { trips: fTrips, charges: all })),
+                        React.createElement("div", { style: { borderTop: `1px solid ${C.line}`, paddingTop: 14 } }, [
+                            ["Fahrten", num(fTrips.length)],
+                            ["Strecke laut Tacho", `${num(M.km)} km`],
+                            ["Summe der Einzelfahrten", `${num(M.kmSum)} km`],
+                            ...(Math.abs(M.gap) >= 1 ? [["nicht erfasst", `${num(M.gap)} km`]] : []),
+                            ["Ladungen zu Hause", `${num(fCharges.length)} · ${num(M.homeKwh, 1)} kWh`],
+                            ...(fExt.length ? [
+                                ["Ladungen unterwegs", `${num(fExt.length)} · ${num(M.extKwh, 1)} kWh`],
+                                ["ø Preis unterwegs", M.extPerKwh ? `${num(M.extPerKwh, 2)} €/kWh` : "–"],
+                            ] : []),
+                            ["Zeit am Steuer", `${num(M.drive, 1)} h`],
+                            ["ø Geschwindigkeit", M.avgSpeed ? `${num(M.avgSpeed, 1)} km/h` : "–"],
+                            ["Stromkosten", `${num(M.cost, 2)} €`],
+                        ].map(([k, v]) => (React.createElement("div", { key: k, style: { display: "flex", justifyContent: "space-between", padding: "7px 0", fontSize: 13 } },
+                            React.createElement("span", { style: { color: C.ink2 } }, k),
+                            React.createElement("span", { className: "mno fig", style: { fontWeight: 500 } }, v))))),
+                        React.createElement("p", { style: { fontSize: 11, color: C.ink3, lineHeight: 1.55, marginTop: 14 } },
+                            "Die Kilometer stammen aus dem Tachostand, nicht aus der Summe der Einzelfahrten \u2013 fehlt Tronity mal eine Fahrt, stimmt die Strecke trotzdem.",
+                            tiny.length > 0 && ` ${tiny.length} Ladungen unter ${num(cfg.minKwh, 1)} kWh sind ausgeblendet (${num(tiny.reduce((a, c) => a + c.kwh, 0), 2)} kWh).`))),
+                    tab === "muster" && (React.createElement("div", { className: "rise" },
+                        React.createElement(Block, { title: "WANN DU F\u00C4HRST", note: "Je kr\u00E4ftiger das Feld, desto mehr Fahrten sind zu dieser Stunde gestartet." },
+                            React.createElement(WeekHeat, { trips: fTrips })),
+                        React.createElement(Block, { title: "WIE WEIT", note: "Kurze Wege und \u00DCberlandfahrten \u2013 dazwischen f\u00E4hrst du kaum." },
+                            React.createElement(LengthHist, { trips: fTrips })),
+                        React.createElement(Block, { title: "WOHIN", note: !cfg.home && !cfg.work ? "Zuhause und Arbeitsplatz lassen sich unter ⚙ festlegen." : null },
+                            React.createElement(WhereTo, { trips: fTrips, cfg: cfg })),
+                        React.createElement(Block, { title: "WARTEN AUF DIE SONNE", note: "Steckzeit gegen tats\u00E4chliche Ladezeit. Die Wartezeit ist die Zeit, in der die Zappi auf Solar\u00FCberschuss wartet." },
+                            React.createElement(SunWait, { charges: all })),
+                        SURPLUS && SURPLUS.total > 1 && (React.createElement(Block, { title: "VERSCHENKTER \u00DCBERSCHUSS", note: `In ${SURPLUS.windows} von ${SURPLUS.checked} Zeitfenstern war der Speicher voll, die Anlage hat eingespeist und das Auto stand ungeladen. Je kräftiger das Feld, desto mehr ging in dieser Zeit ins Netz.` },
+                            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 } },
+                                React.createElement("span", { style: { fontSize: 13, color: C.ink2 } }, "ins Netz statt ins Auto"),
+                                React.createElement("span", { className: "dsp fig", style: { fontSize: 30, color: C.sonne, lineHeight: 1 } },
+                                    num(SURPLUS.total),
+                                    React.createElement("span", { className: "mno", style: { fontSize: 10, color: C.ink2, marginLeft: 5 } }, "kWh"))),
+                            React.createElement(SurplusHeat, { data: SURPLUS }))),
+                        PV && (React.createElement(React.Fragment, null,
+                            React.createElement(Block, { title: "WOHIN DER STROM GEHT", note: PV.carShare != null ? `Das Auto ist ${num(PV.carShare)} % deines Hausverbrauchs.` : null },
+                                React.createElement(PowerSplit, { pv: fPv, carKwh: PV.carTotal })),
+                            React.createElement(Block, { title: "ERTRAG \u00DCBERS JAHR", note: `Die Sonnen-Daten reichen weiter zurück als die Fahrzeugdaten – der Jahresverlauf ist deshalb schon sichtbar.${fPv.filter((d) => d.partial).length
+                                    ? ` ${fPv.filter((d) => d.partial).length} Tage sind angebrochen und zählen dadurch zu niedrig, darunter der letzte.`
+                                    : ""}` },
+                                React.createElement(PvMonths, { pv: fPv, evByDay: evByDay })),
+                            React.createElement("div", { style: { borderTop: `1px solid ${C.line}`, paddingTop: 14, marginBottom: 26 } }, [
+                                ["Autarkie", PV.autarkie != null ? `${num(PV.autarkie, 1)} %` : "–"],
+                                ["Eigenverbrauchsquote", PV.eigen != null ? `${num(PV.eigen, 1)} %` : "–"],
+                                ["Erzeugt", `${num(PV.prod)} kWh`],
+                                ["Eingespeist", `${num(PV.feed)} kWh`],
+                                ["Aus dem Netz", `${num(PV.buy)} kWh`],
+                            ].map(([k, v]) => (React.createElement("div", { key: k, style: { display: "flex", justifyContent: "space-between", padding: "7px 0", fontSize: 13 } },
+                                React.createElement("span", { style: { color: C.ink2 } }, k),
+                                React.createElement("span", { className: "mno fig", style: { fontWeight: 500 } }, v))))))))),
+                    tab === "fahrten" && (React.createElement("div", { className: "rise" },
+                        [...fTrips].reverse().slice(0, 150).map((t) => (React.createElement("div", { key: t.id, style: { padding: "10px 0", borderBottom: `1px solid ${C.line}` } },
+                            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 } },
+                                React.createElement("span", { className: "mno", style: { fontSize: 11, color: C.ink2, whiteSpace: "nowrap" } },
+                                    dstr(t.s),
+                                    " \u00B7 ",
+                                    tstr(t.s)),
+                                React.createElement("span", { className: "dsp fig", style: { fontSize: 21, color: C.fahrt } },
+                                    num(t.km),
+                                    React.createElement("span", { className: "mno", style: { fontSize: 9.5, marginLeft: 3, color: C.ink2 } }, "km"))),
+                            React.createElement("div", { style: { fontSize: 12, color: C.ink2, marginTop: 3, lineHeight: 1.4 } },
+                                t.from,
+                                " \u2192 ",
+                                t.to)))),
+                        fTrips.length > 150 && (React.createElement("p", { className: "mno", style: { fontSize: 11, color: C.ink3, marginTop: 12 } },
+                            "Die 150 j\u00FCngsten Fahrten sind gelistet. Alle ",
+                            num(fTrips.length),
+                            " flie\u00DFen in die Auswertung ein.")))),
+                    tab === "ladungen" && (React.createElement("div", { className: "rise" },
+                        formOpen ? (React.createElement(ExtForm, { onSave: (e) => { addExt(e); setFormOpen(false); }, onCancel: () => setFormOpen(false) })) : (React.createElement("button", { onClick: () => setFormOpen(true), className: "bdy", style: { width: "100%", background: "transparent", border: `1px dashed ${C.line}`, color: C.ink, borderRadius: 2, padding: 12, fontSize: 10.5, letterSpacing: ".14em", textTransform: "uppercase", cursor: "pointer", marginBottom: 18 } }, "+ Ladung unterwegs eintragen")),
+                        [...all].reverse().map((c) => {
+                            const isExt = c.src === "ext";
+                            const pct = c.kwh > 0 ? (c.grn / c.kwh) * 100 : 0;
+                            return (React.createElement("div", { key: c.id, style: { padding: "10px 0", borderBottom: `1px solid ${C.line}` } },
+                                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 } },
+                                    React.createElement("span", { className: "mno", style: { fontSize: 11, color: C.ink2 } },
+                                        dstr(c.s),
+                                        " \u00B7 ",
+                                        tstr(c.s),
+                                        !isExt && `–${tstr(c.e)}`),
+                                    React.createElement("span", { className: "dsp fig", style: { fontSize: 21, color: isExt ? C.ink3 : C.sonne } },
+                                        num(c.kwh, 2),
+                                        React.createElement("span", { className: "mno", style: { fontSize: 9.5, marginLeft: 3, color: C.ink2 } }, "kWh"))),
+                                isExt ? (React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 5 } },
+                                    React.createElement("span", { className: "mno", style: { fontSize: 10.5, color: C.ink2 } },
+                                        "unterwegs",
+                                        c.place ? ` · ${c.place}` : "",
+                                        " \u00B7 ",
+                                        num(c.eur, 2),
+                                        " \u20AC",
+                                        c.kwh > 0 ? ` · ${num(c.eur / c.kwh, 2)} €/kWh` : ""),
+                                    React.createElement("button", { onClick: () => { if (window.confirm("Diese Ladung löschen?"))
+                                            removeExt(c.id); }, className: "bdy", "aria-label": "Ladung l\u00F6schen", style: { background: "transparent", border: "none", color: C.ink3, fontSize: 11.5, cursor: "pointer", padding: "2px 4px", flexShrink: 0 } }, "l\u00F6schen"))) : (React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 5 } },
+                                    React.createElement("div", { style: { flex: 1 } },
+                                        React.createElement(Bar, { height: 5, segments: [[pct, C.sonne], [100 - pct, C.netz]] })),
+                                    React.createElement("span", { className: "mno", style: { fontSize: 10.5, color: C.ink2, width: 62, textAlign: "right" } },
+                                        num(pct),
+                                        " % Sonne")))));
+                        }),
+                        tiny.length > 0 && (React.createElement("p", { className: "mno", style: { fontSize: 11, color: C.ink3, marginTop: 12 } },
+                            tiny.length,
+                            " Ladungen unter ",
+                            num(cfg.minKwh, 1),
+                            " kWh ausgeblendet (",
+                            num(tiny.reduce((a, c) => a + c.kwh, 0), 2),
+                            " kWh). Schwelle unter \u2699.")))),
+                    tab === "mehr" && (React.createElement("div", { className: "rise" },
+                        React.createElement(Block, { title: "DATEN" },
+                            React.createElement("button", { onClick: () => { var _a; return (_a = fileRef.current) === null || _a === void 0 ? void 0 : _a.click(); }, className: "bdy", style: { width: "100%", background: C.ink, color: "#fff", border: "none", borderRadius: 2, padding: 13, fontSize: 10.5, letterSpacing: ".14em", textTransform: "uppercase", cursor: "pointer", marginBottom: 8 } }, "Dateien einlesen"),
+                            React.createElement("button", { onClick: backup, className: "bdy", style: { width: "100%", background: "transparent", border: `1px solid ${C.ink}`, color: C.ink, borderRadius: 2, padding: 13, fontSize: 10.5, letterSpacing: ".14em", textTransform: "uppercase", cursor: "pointer" } }, "Sicherung herunterladen"),
+                            React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 8 } }, [["Fahrten als CSV", exportTrips], ["Ladungen als CSV", exportCharges]].map(([l, fn]) => (React.createElement("button", { key: l, onClick: fn, className: "mno", style: { flex: 1, background: "transparent", border: `1px solid ${C.line}`, color: C.ink,
+                                    borderRadius: 2, padding: "12px 4px", fontSize: 9.5, letterSpacing: ".12em",
+                                    textTransform: "uppercase", cursor: "pointer" } }, l)))),
+                            React.createElement("p", { style: { fontSize: 12, color: C.ink2, lineHeight: 1.6, marginTop: 12 } }, "Gelesen werden der ICS-Export aus Tronity, die myenergi-CSV und beide Sonnen-Exporte, Tages- wie Leistungsdaten. Die Sicherung enth\u00E4lt alles als JSON und kommt \u00FCber \"Dateien einlesen\" zur\u00FCck; sie ersetzt dann den Bestand. Die CSV-Dateien geben den gew\u00E4hlten Zeitraum aus, mit Semikolon und Dezimalkomma f\u00FCr Excel \u2013 bei den Ladungen stehen Solaranteil, Kosten und die Quelle dieser Angabe mit drin. Ausgegeben wird, was die App auch anzeigt \u2013 Ladungen unterhalb der Schwelle bleiben also au\u00DFen vor.")),
+                        React.createElement(Block, { title: "ABLAGE", note: "Safari gibt dieser Seite rund 5 MB f\u00FCr alle Daten zusammen. Die Messfenster wachsen mit etwa 0,4 MB im Jahr am schnellsten." },
+                            React.createElement(Bar, { height: 9, segments: [[(usage.total / usage.limit) * 100, usage.total / usage.limit > 0.8 ? C.warn : C.fahrt]] }),
+                            React.createElement("div", { style: { marginTop: 10 } },
+                                usage.parts.map(([l, v]) => (React.createElement("div", { key: l, style: { display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 12.5 } },
+                                    React.createElement("span", { style: { color: C.ink2 } }, l),
+                                    React.createElement("span", { className: "mno fig" }, v < 1024 * 1024 ? `${num(v / 1024)} KB` : `${num(v / 1048576, 2)} MB`)))),
+                                React.createElement("div", { style: { display: "flex", justifyContent: "space-between", padding: "7px 0 0", marginTop: 4,
+                                        borderTop: `1px solid ${C.line}`, fontSize: 12.5 } },
+                                    React.createElement("span", { style: { color: C.ink2 } }, "zusammen"),
+                                    React.createElement("span", { className: "mno fig" },
+                                        num((usage.total / usage.limit) * 100, 1),
+                                        " % von rund 5 MB")))),
+                        React.createElement(Block, { title: "ORTE" }, places.length === 0 ? (React.createElement("p", { style: { fontSize: 12.5, color: C.ink2 } }, "Noch keine Orte erkannt.")) : (React.createElement(React.Fragment, null,
+                            React.createElement("p", { style: { fontSize: 12, color: C.ink2, lineHeight: 1.55, marginBottom: 12 } }, "Deine h\u00E4ufigsten Standorte, aus den Fahrtdaten gruppiert. Tippe an, um Zuhause und Arbeitsplatz festzulegen."),
+                            places.slice(0, 6).map((p, i) => {
+                                const isH = cfg.home && distM(cfg.home.lat, cfg.home.lon, p.lat, p.lon) < RAD;
+                                const isW = cfg.work && distM(cfg.work.lat, cfg.work.lon, p.lat, p.lon) < RAD;
+                                const pin = { lat: p.lat, lon: p.lon, name: p.name };
+                                return (React.createElement("div", { key: i, style: { padding: "9px 0", borderBottom: `1px solid ${C.line}` } },
+                                    React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" } },
+                                        React.createElement("span", { style: { fontSize: 12.5, lineHeight: 1.35 } }, p.name),
+                                        React.createElement("span", { className: "mno", style: { fontSize: 10.5, color: C.ink3, flexShrink: 0 } },
+                                            p.n,
+                                            "\u00D7")),
+                                    React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 7 } }, [["Zuhause", isH, () => setCfgSaved({ home: isH ? null : pin })],
+                                        ["Arbeit", isW, () => setCfgSaved({ work: isW ? null : pin })]].map(([l, on, fn]) => (React.createElement("button", { key: l, onClick: fn, className: "bdy", "aria-pressed": !!on, style: { border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : "transparent", color: on ? "#fff" : C.ink2,
+                                            borderRadius: 2, padding: "5px 12px", fontSize: 11, cursor: "pointer" } }, l))))));
+                            })))),
+                        React.createElement(Block, { title: "EINSTELLUNGEN" },
+                            [["grid", "Netzstrom", "€/kWh", 0.01], ["solar", "eigener Solarstrom", "€/kWh", 0.01], ["minKwh", "Ladungen ignorieren unter", "kWh", 0.1]].map(([k, label, unit, step]) => (React.createElement("div", { key: k, style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10, gap: 10 } },
+                                React.createElement("label", { htmlFor: k, style: { fontSize: 13, color: C.ink2 } }, label),
+                                React.createElement("div", { style: { flexShrink: 0 } },
+                                    React.createElement("input", { id: k, type: "number", step: step, min: "0", value: cfg[k], onChange: (e) => setCfgSaved({ [k]: parseFloat(e.target.value) || 0 }), className: "mno", style: { width: 74, padding: "7px 9px", border: `1px solid ${C.line}`, borderRadius: 2, fontSize: 13, textAlign: "right", background: "#FCFAF5", color: C.ink } }),
+                                    React.createElement("span", { className: "mno", style: { fontSize: 11, color: C.ink3, marginLeft: 6 } }, unit))))),
+                            React.createElement("button", { onClick: async () => {
+                                    if (!window.confirm("Alle gespeicherten Fahrten und Ladungen löschen? Lade vorher eine Sicherung herunter."))
+                                        return;
+                                    setTrips([]);
+                                    setCharges([]);
+                                    setExt([]);
+                                    setPv([]);
+                                    setPw([]);
+                                    tripsRef.current = [];
+                                    chargesRef.current = [];
+                                    pvRef.current = [];
+                                    pwRef.current = [];
+                                    await save("ec3:trips", []);
+                                    await save("ec3:charges", []);
+                                    await save("ec3:ext", []);
+                                    await save("ec3:pv", []);
+                                    await save("ec3:pw", []);
+                                    setStatus({ msg: "Alle Daten gelöscht." });
+                                }, className: "bdy", style: { marginTop: 12, background: "transparent", border: `1px solid ${C.line}`, color: C.ink2, borderRadius: 2, padding: "9px 15px", fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase", cursor: "pointer" } }, "Daten zur\u00FCcksetzen")))))))),
+            React.createElement("input", { ref: fileRef, type: "file", accept: ".ics,.csv,.json,text/calendar,text/csv,application/json", multiple: true, onChange: onFiles, style: { display: "none" } }),
+            status && (React.createElement("div", { onClick: () => setStatus(null), role: "status", style: { position: "fixed", left: 14, right: 14, bottom: 18, maxWidth: 452, margin: "0 auto",
+                    background: status.bad ? C.warn : C.ink, color: "#fff", padding: "12px 14px", borderRadius: 2,
+                    fontSize: 12.5, lineHeight: 1.45, cursor: "pointer", boxShadow: "0 8px 28px rgba(30,36,50,.22)" } }, status.msg)))));
+}
+
+var __root = ReactDOM.createRoot(document.getElementById("root"));
+__root.render(React.createElement(EC3Cockpit));
+</script>
+</body>
+</html>
